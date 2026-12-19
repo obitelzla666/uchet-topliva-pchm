@@ -262,4 +262,485 @@ await reload();
 show(t);
 }
 };
+}if(t==='people'){
+let r=await sb.from('profiles')
+.select('*')
+.order('email');
+
+if(r.error)throw r.error;
+
+$('view').innerHTML=`
+<h2>Машинисты</h2>
+<p>
+Сначала создай пользователя в Supabase →
+Authentication → Users → Add user.
+Здесь можно назначить роль и машину.
+</p>
+
+${r.data.map(p=>`
+<div class="card">
+<b>${esc(p.email)}</b>
+
+<label>ФИО</label>
+<input id="n${p.id}" value="${esc(p.full_name)}">
+
+<label>Роль</label>
+<select id="r${p.id}">
+<option value="driver" ${p.role==='driver'?'selected':''}>Машинист</option>
+<option value="admin" ${p.role==='admin'?'selected':''}>Администратор</option>
+</select>
+
+<label>Машина</label>
+<select id="m${p.id}">
+<option value="">Выбрать</option>
+${opts()}
+</select>
+
+<button data-save="${p.id}">Сохранить профиль</button>
+<button data-assign="${p.id}">Назначить машину</button>
+</div>
+`).join('')}
+`;
+
+$('view').querySelectorAll('[data-save]')
+.forEach(b=>b.onclick=async()=>{
+let id=b.dataset.save;
+
+let r=await sb.from('profiles')
+.update({
+full_name:$('n'+id).value,
+role:$('r'+id).value
+})
+.eq('id',id);
+
+alert(r.error?.message||'Сохранено');
+});
+
+$('view').querySelectorAll('[data-assign]')
+.forEach(b=>b.onclick=async()=>{
+let id=b.dataset.assign;
+
+let r=await sb.from('machine_assignments')
+.insert({
+user_id:id,
+machine_id:$('m'+id).value
+});
+
+alert(r.error?.message||'Назначено');
+});
 }
+
+if(t==='rates'){
+
+$('view').innerHTML=`
+<h2>Нормы расхода, кг/ч</h2>
+
+<label>Машина</label>
+<select id="rm">${opts()}</select>
+
+<label>Месяц</label>
+<input id="rmonth" type="month"
+value="${new Date().toISOString().slice(0,7)}">
+
+<label>Рабочий режим</label>
+<input id="rw" type="number" min="0" step=".001">
+
+<label>Холостой режим</label>
+<input id="ri" type="number" min="0" step=".001">
+
+<label>Транспортный режим</label>
+<input id="rt" type="number" min="0" step=".001">
+
+<p id="ratemsg" class="muted"></p>
+
+<button id="save">Сохранить нормы</button>
+`;
+
+async function loadRates(){
+
+let machineId=$('rm').value;
+let month=$('rmonth').value;
+
+if(!machineId||!month){
+$('rw').value='';
+$('ri').value='';
+$('rt').value='';
+$('ratemsg').textContent='Выберите машину и месяц';
+return;
+}
+
+let r=await sb.from('monthly_rates')
+.select('rate_work,rate_idle,rate_transport')
+.eq('machine_id',machineId)
+.eq('month',month+'-01')
+.maybeSingle();
+
+if(r.error){
+$('ratemsg').textContent=
+'Не удалось загрузить нормы: '+r.error.message;
+return;
+}
+
+if(r.data){
+
+$('rw').value=r.data.rate_work??'';
+$('ri').value=r.data.rate_idle??'';
+$('rt').value=r.data.rate_transport??'';
+
+$('ratemsg').textContent=
+'Загружены сохранённые нормы';
+
+}else{
+
+$('rw').value='30';
+$('ri').value='5';
+$('rt').value='50';
+
+$('ratemsg').textContent=
+'Для этого месяца нормы ещё не сохранены. Подставлены исходные значения 30 / 5 / 50 кг/ч.';
+}
+}
+
+$('rm').onchange=loadRates;
+$('rmonth').onchange=loadRates;
+
+$('save').onclick=async()=>{
+
+if(!$('rm').value||!$('rmonth').value){
+alert('Выберите машину и месяц');
+return;
+}
+
+let values=[
+$('rw').value,
+$('ri').value,
+$('rt').value
+];
+
+if(values.some(v=>
+v===''||
+!Number.isFinite(Number(v))||
+Number(v)<0
+)){
+alert('Заполните все нормы числами не меньше нуля');
+return;
+}
+
+let r=await sb.from('monthly_rates').upsert({
+machine_id:$('rm').value,
+month:$('rmonth').value+'-01',
+rate_work:Number(values[0]),
+rate_idle:Number(values[1]),
+rate_transport:Number(values[2]),
+changed_by:user.id
+},{
+onConflict:'machine_id,month'
+});
+
+if(r.error){
+alert('Ошибка сохранения: '+r.error.message);
+return;
+}
+
+$('ratemsg').textContent='Нормы успешно сохранены';
+alert('Нормы сохранены');
+};
+
+await loadRates();
+}
+
+if(t==='opening'){
+$('view').innerHTML=`<h2>Начальный остаток, кг</h2>
+<label>Машина</label><select id="om">${opts()}</select>
+<label>Месяц</label><input id="omonth" type="month" value="${new Date().toISOString().slice(0,7)}">
+<label>Остаток, кг</label><input id="okg" type="number" min="0" step=".001">
+<button id="osave">Сохранить</button>`;
+
+const loadOpening=async()=>{
+let r=await sb.from('monthly_openings').select('opening_kg')
+.eq('machine_id',$('om').value)
+.eq('month',$('omonth').value+'-01')
+.maybeSingle();
+
+if(r.error){
+alert('Ошибка загрузки: '+r.error.message);
+return;
+}
+
+$('okg').value=r.data?.opening_kg??'';
+};
+
+$('om').onchange=loadOpening;
+$('omonth').onchange=loadOpening;
+
+await loadOpening();
+
+$('osave').onclick=async()=>{
+let value=Number($('okg').value);
+
+if(!Number.isFinite(value)||value<0){
+alert('Введите корректный остаток');
+return;
+}
+
+let r=await sb.from('monthly_openings').upsert({
+machine_id:$('om').value,
+month:$('omonth').value+'-01',
+opening_kg:value,
+created_by:user.id
+},{onConflict:'machine_id,month'}).select('opening_kg').single();
+
+if(r.error){
+alert('Ошибка сохранения: '+r.error.message);
+return;
+}
+
+$('okg').value=r.data.opening_kg;
+alert('Начальный остаток сохранён: '+r.data.opening_kg+' кг');
+};
+}
+
+if(t==='shift'){
+
+let allowed=prof.role==='admin'
+?machines
+:machines.filter(m=>assignments.some(a=>a.machine_id===m.id&&a.user_id===user.id));
+
+$('view').innerHTML=`
+<h2>Ввод смены</h2>
+<label>Машина</label><select id="sm">${allowed.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select>
+<label>Дата смены</label><input id="sd" type="date" value="${new Date().toISOString().slice(0,10)}">
+<div class="grid">
+<div><label>Рабочие моточасы</label><input id="hw" type="number" min="0" step=".01" value="0"></div>
+<div><label>Холостые моточасы</label><input id="hi" type="number" min="0" step=".01" value="0"></div>
+<div><label>Транспортные моточасы</label><input id="ht" type="number" min="0" step=".01" value="0"></div>
+</div>
+<div class="grid">
+<div><label>Остаток на начало смены, кг</label><input id="opening" type="number" min="0" step=".001"></div>
+<div><label>Заправлено за смену, кг</label><input id="rf" type="number" min="0" step=".001" value="0"></div>
+</div>
+<div class="card" style="background:#f7f9fb">
+<h3>Расчёт для маршрутного листа</h3>
+<p>Рабочий расход: <b id="calcWork">0,0 кг</b></p>
+<p>Холостой расход: <b id="calcIdle">0,0 кг</b></p>
+<p>Транспортный расход: <b id="calcTransport">0,0 кг</b></p>
+<p>Общий расход: <b id="calcTotal">0,0 кг</b></p>
+<hr>
+<p>Остаток на начало: <b id="calcOpening">—</b></p>
+<p>Заправлено: <b id="calcRefuel">0,0 кг</b></p>
+<h2>Остаток на конец смены: <span id="calcClosing">—</span></h2>
+<p id="calcHint" class="muted">Расчёт появится после загрузки норм и остатка.</p>
+</div>
+<label>Примечание</label><textarea id="nt"></textarea>
+<button id="ss">Сохранить смену</button>
+`;
+
+let currentRates=null;
+const n=id=>Number($(id).value||0);
+const fmt=v=>Number(v).toLocaleString('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1})+' кг';
+const recalc=()=>{
+ const hw=n('hw'),hi=n('hi'),ht=n('ht'),rf=n('rf'),op=$('opening').value===''?null:n('opening');
+ const ready=currentRates&&op!==null;
+ const w=currentRates?hw*currentRates.rate_work:null;
+ const i=currentRates?hi*currentRates.rate_idle:null;
+ const tr=currentRates?ht*currentRates.rate_transport:null;
+ const total=ready?w+i+tr:null;
+ $('calcWork').textContent=w===null?'Нет нормы':fmt(w);
+ $('calcIdle').textContent=i===null?'Нет нормы':fmt(i);
+ $('calcTransport').textContent=tr===null?'Нет нормы':fmt(tr);
+ $('calcTotal').textContent=total===null?'—':fmt(total);
+ $('calcOpening').textContent=op===null?'Не задан':fmt(op);
+ $('calcRefuel').textContent=fmt(rf);
+ $('calcClosing').textContent=total===null?'—':fmt(op+rf-total);
+ $('calcHint').textContent=total===null?'Проверьте месячные нормы и начальный остаток.':(op+rf-total<0?'ВНИМАНИЕ: расчётный остаток отрицательный. Проверьте введённые данные.':'Расчётный остаток переносится в следующую смену автоматически.');
+ $('calcHint').className=total!==null&&op+rf-total<0?'bad':'muted';
+};const loadShiftData=async()=>{
+ const machineId=$('sm').value,date=$('sd').value;
+ if(!machineId||!date)return;
+ currentRates=null;
+ let month=date.slice(0,7)+'-01';
+ let rr=await sb.from('monthly_rates').select('rate_work,rate_idle,rate_transport').eq('machine_id',machineId).eq('month',month).maybeSingle();
+ if(rr.error){$('calcHint').textContent='Ошибка загрузки норм: '+rr.error.message;return;}
+ if(rr.data&&rr.data.rate_work!=null&&rr.data.rate_idle!=null&&rr.data.rate_transport!=null)currentRates=rr.data;
+ // Сначала берём остаток после предыдущей смены этой машины.
+ let prev=await sb.from('fuel_entries').select('closing_kg,shift_date,created_at').eq('machine_id',machineId).lt('shift_date',date).not('closing_kg','is',null).order('shift_date',{ascending:false}).order('created_at',{ascending:false}).limit(1);
+ if(prev.error){$('calcHint').textContent='Не удалось загрузить предыдущий остаток: '+prev.error.message;return;}
+ if(prev.data.length){$('opening').value=prev.data[0].closing_kg;}
+ else{
+  let mo=await sb.from('monthly_openings').select('opening_kg').eq('machine_id',machineId).eq('month',month).maybeSingle();
+  if(mo.error){$('calcHint').textContent='Ошибка загрузки начального остатка: '+mo.error.message;return;}
+  $('opening').value=mo.data?.opening_kg??'';
+ }
+ recalc();
+ if(!currentRates)$('calcHint').textContent='Для этой машины не заданы нормы на выбранный месяц. Обратитесь к администратору.';
+};
+['hw','hi','ht','rf','opening'].forEach(id=>$(id).addEventListener('input',recalc));
+$('sm').onchange=loadShiftData;
+$('sd').onchange=loadShiftData;
+await loadShiftData();
+
+$('ss').onclick=async()=>{
+ if(!currentRates){alert('Нельзя сохранить смену: не заданы нормы расхода на этот месяц.');return;}
+ if($('opening').value===''||!Number.isFinite(n('opening'))||n('opening')<0){alert('Укажите корректный остаток топлива на начало смены.');return;}
+ const hours=n('hw')+n('hi')+n('ht');
+ if(hours<=0){alert('Укажите отработанные моточасы.');return;}
+ const expense=n('hw')*Number(currentRates.rate_work)+n('hi')*Number(currentRates.rate_idle)+n('ht')*Number(currentRates.rate_transport);
+ const closing=n('opening')+n('rf')-expense;
+ if(closing<0&&!confirm('Расчётный остаток отрицательный. Всё равно сохранить смену?'))return;
+ let r=await sb.from('fuel_entries').insert({
+  machine_id:$('sm').value,user_id:user.id,shift_date:$('sd').value,
+  hours_work:n('hw'),hours_idle:n('hi'),hours_transport:n('ht'),
+  refueling_kg:n('rf'),opening_kg:n('opening'),closing_kg:closing,
+  rate_work_snapshot:currentRates.rate_work,rate_idle_snapshot:currentRates.rate_idle,
+  rate_transport_snapshot:currentRates.rate_transport,note:$('nt').value
+ });
+ if(r.error){alert('Ошибка сохранения: '+r.error.message);return;}
+ alert('Смена сохранена. Расход: '+fmt(expense)+'. Остаток на конец смены: '+fmt(closing));
+ $('opening').value=closing;$('hw').value='0';$('hi').value='0';$('ht').value='0';$('rf').value='0';$('nt').value='';recalc();
+};
+}
+
+if(t==='report'){
+
+$('view').innerHTML=`
+<h2>Выгрузка Excel</h2>
+
+<label>Месяц</label>
+<input id="em" type="month"
+value="${new Date().toISOString().slice(0,7)}">
+
+<label>Машина</label>
+<select id="emach">
+<option value="">Все</option>
+${opts()}
+</select>
+
+<button id="ex">Скачать .xlsx</button>
+`;
+
+$('ex').onclick=async()=>{
+
+let start=$('em').value+'-01';
+
+let end=new Date(
++start.slice(0,4),
++start.slice(5,7),
+1
+).toISOString().slice(0,10);
+
+let q=sb.from('fuel_entries')
+.select('*')
+.gte('shift_date',start)
+.lt('shift_date',end)
+.order('shift_date');
+
+if(prof.role!=='admin')
+q=q.eq('user_id',user.id);
+
+if($('emach').value)
+q=q.eq('machine_id',$('emach').value);
+
+let r=await q;
+
+if(r.error){
+alert(r.error.message);
+return;
+}
+
+let rows=r.data.map(x=>({
+
+Дата:x.shift_date,
+
+Машина:machines.find(m=>
+m.id===x.machine_id
+)?.name||'',
+
+Рабочие_часы:x.hours_work,
+Норма_рабочая:x.rate_work_snapshot,
+
+Холостые_часы:x.hours_idle,
+Норма_холостая:x.rate_idle_snapshot,
+
+Транспортные_часы:x.hours_transport,
+Норма_транспортная:x.rate_transport_snapshot,
+
+Расход_кг:
++x.hours_work*x.rate_work_snapshot+
++x.hours_idle*x.rate_idle_snapshot+
++x.hours_transport*x.rate_transport_snapshot,
+
+Заправка_кг:x.refueling_kg,
+Остаток_на_начало_кг:x.opening_kg,
+Остаток_на_конец_кг:x.closing_kg,
+Примечание:x.note
+}));
+
+let wb=XLSX.utils.book_new();
+
+XLSX.utils.book_append_sheet(
+wb,
+XLSX.utils.json_to_sheet(rows),
+'Смены'
+);
+
+XLSX.writeFile(
+wb,
+'Отчет_топливо_'+start.slice(0,7)+'.xlsx'
+);
+};
+}
+
+if(t==='audit'){
+
+let r=await sb.from('audit_logs')
+.select('*')
+.order('created_at',{ascending:false})
+.limit(200);
+
+if(r.error)throw r.error;
+
+$('view').innerHTML=`
+<h2>Журнал действий</h2>
+
+<div class="tablewrap">
+<table>
+<tr>
+<th>Время</th>
+<th>Таблица</th>
+<th>Действие</th>
+<th>Пользователь</th>
+</tr>
+
+${r.data.map(x=>`
+<tr>
+<td>${new Date(x.created_at).toLocaleString('ru-RU')}</td>
+<td>${esc(x.table_name)}</td>
+<td>${x.action}</td>
+<td>${esc(x.actor_id)}</td>
+</tr>
+`).join('')}
+
+</table>
+</div>
+`;
+}
+
+}catch(e){
+
+$('view').innerHTML=`
+<p class="bad">Ошибка: ${esc(e.message||e)}</p>
+`;
+}
+}
+
+sb.auth.getSession().then(x=>{
+if(x.data.session)
+start(x.data.session.user);
+});
+
+if('serviceWorker'in navigator){
+navigator.serviceWorker.register('./sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
