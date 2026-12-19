@@ -188,29 +188,50 @@ $('view').innerHTML='Загрузка…';
 try{
 
 if(t==='home'){
-let q=sb.from('fuel_entries')
-.select('*')
-.order('shift_date',{ascending:false})
-.limit(100);
-
-if(prof.role!=='admin')
-q=q.eq('user_id',user.id);
-
-let r=await q;
-if(r.error)throw r.error;
-
-let cons=r.data.reduce((s,x)=>
-s+
-Number(x.hours_work)*Number(x.rate_work_snapshot)+
-Number(x.hours_idle)*Number(x.rate_idle_snapshot)+
-Number(x.hours_transport)*Number(x.rate_transport_snapshot)
-,0);
-
 $('view').innerHTML=`
-<h2>Обзор</h2>
-<p>Записей: ${r.data.length}</p>
-<h2>Расход в выборке: ${cons.toFixed(1)} кг</h2>
+<h2>Ежедневный расход топлива</h2>
+<label>Дата</label>
+<input id="dailyDate" type="date" value="${new Date().toISOString().slice(0,10)}">
+<div id="dailyResult" class="muted">Загрузка…</div>
 `;
+
+const loadDaily=async()=>{
+const date=$('dailyDate').value;
+if(!date)return;
+let q=sb.from('fuel_entries').select('*').eq('shift_date',date).order('created_at');
+if(prof.role!=='admin')q=q.eq('user_id',user.id);
+const r=await q;
+if(r.error){$('dailyResult').innerHTML=`<p class="bad">Ошибка: ${esc(r.error.message)}</p>`;return;}
+const month=date.slice(0,7)+'-01';
+const ids=[...new Set(r.data.map(x=>x.machine_id).filter(Boolean))];
+let rates=[];
+if(ids.length){
+const rr=await sb.from('monthly_rates').select('machine_id,rate_work,rate_idle,rate_transport').eq('month',month).in('machine_id',ids);
+if(rr.error){$('dailyResult').innerHTML=`<p class="bad">Не удалось загрузить нормы: ${esc(rr.error.message)}</p>`;return;}
+rates=rr.data;
+}
+const rateByMachine=new Map(rates.map(x=>[x.machine_id,x]));
+let totalWork=0,totalIdle=0,totalTransport=0,total=0,totalRefueling=0,missingRates=0;
+const rows=r.data.map(x=>{
+const rate=rateByMachine.get(x.machine_id)||{};
+const rw=x.rate_work_snapshot??rate.rate_work;
+const ri=x.rate_idle_snapshot??rate.rate_idle;
+const rt=x.rate_transport_snapshot??rate.rate_transport;
+const hw=Number(x.hours_work||0),hi=Number(x.hours_idle||0),ht=Number(x.hours_transport||0);
+const known=rw!=null&&ri!=null&&rt!=null;
+const work=known?hw*Number(rw):null;
+const idle=known?hi*Number(ri):null;
+const transport=known?ht*Number(rt):null;
+const expense=known?work+idle+transport:null;
+if(known){totalWork+=work;totalIdle+=idle;totalTransport+=transport;total+=expense;}else{missingRates++;}
+const refueling=Number(x.refueling_kg||0);totalRefueling+=refueling;
+const machine=machines.find(m=>m.id===x.machine_id)?.name||'Неизвестная машина';
+return `<tr><td>${esc(machine)}</td><td>${hw.toFixed(2)}</td><td>${hi.toFixed(2)}</td><td>${ht.toFixed(2)}</td><td>${work===null?'<span class="bad">Нет нормы</span>':work.toFixed(1)+' кг'}</td><td>${idle===null?'<span class="bad">Нет нормы</span>':idle.toFixed(1)+' кг'}</td><td>${transport===null?'<span class="bad">Нет нормы</span>':transport.toFixed(1)+' кг'}</td><td>${expense===null?'<span class="bad">Нет нормы</span>':expense.toFixed(1)+' кг'}</td><td>${refueling.toFixed(1)} кг</td><td>${x.opening_kg==null?'—':Number(x.opening_kg).toFixed(1)+' кг'}</td><td>${x.closing_kg==null?'—':Number(x.closing_kg).toFixed(1)+' кг'}</td></tr>`;
+}).join('');
+$('dailyResult').innerHTML=`<h2>Расход топлива за ${esc(date)}</h2><div class="grid"><div class="card"><b>Рабочий режим</b><h2>${totalWork.toFixed(1)} кг</h2></div><div class="card"><b>Холостой режим</b><h2>${totalIdle.toFixed(1)} кг</h2></div><div class="card"><b>Транспортный режим</b><h2>${totalTransport.toFixed(1)} кг</h2></div><div class="card"><b>Всего за сутки</b><h2>${(totalWork+totalIdle+totalTransport).toFixed(1)} кг</h2></div></div><p>Смен за день: ${r.data.length} · Заправлено: ${totalRefueling.toFixed(1)} кг</p><div class="tablewrap"><table><tr><th>Машина</th><th>Рабочие, ч</th><th>Холостые, ч</th><th>Транспортные, ч</th><th>Расход рабочий</th><th>Расход холостой</th><th>Расход транспортный</th><th>Всего</th><th>Заправка</th><th>Остаток на начало</th><th>Остаток на конец</th></tr>${rows||'<tr><td colspan="11">За эту дату смен пока нет</td></tr>'}</table></div>${missingRates?`<p class="bad">Для ${missingRates} смен не найдены нормы. Их расход не включён в итог. Проверь «Месячные нормы».</p>`:''}<p class="muted">Расход рассчитывается отдельно по каждому режиму: часы × месячная норма соответствующей машины. Суточный итог — сумма трёх режимов.</p>`;
+};
+$('dailyDate').onchange=loadDaily;
+await loadDaily();
 }
 
 if(t==='machines'){
@@ -242,443 +263,3 @@ show(t);
 }
 };
 }
-
-if(t==='people'){
-let r=await sb.from('profiles')
-.select('*')
-.order('email');
-
-if(r.error)throw r.error;
-
-$('view').innerHTML=`
-<h2>Машинисты</h2>
-<p>
-Сначала создай пользователя в Supabase →
-Authentication → Users → Add user.
-Здесь можно назначить роль и машину.
-</p>
-
-${r.data.map(p=>`
-<div class="card">
-<b>${esc(p.email)}</b>
-
-<label>ФИО</label>
-<input id="n${p.id}" value="${esc(p.full_name)}">
-
-<label>Роль</label>
-<select id="r${p.id}">
-<option value="driver" ${p.role==='driver'?'selected':''}>Машинист</option>
-<option value="admin" ${p.role==='admin'?'selected':''}>Администратор</option>
-</select>
-
-<label>Машина</label>
-<select id="m${p.id}">
-<option value="">Выбрать</option>
-${opts()}
-</select>
-
-<button data-save="${p.id}">Сохранить профиль</button>
-<button data-assign="${p.id}">Назначить машину</button>
-</div>
-`).join('')}
-`;
-
-$('view').querySelectorAll('[data-save]')
-.forEach(b=>b.onclick=async()=>{
-let id=b.dataset.save;
-
-let r=await sb.from('profiles')
-.update({
-full_name:$('n'+id).value,
-role:$('r'+id).value
-})
-.eq('id',id);
-
-alert(r.error?.message||'Сохранено');
-});
-
-$('view').querySelectorAll('[data-assign]')
-.forEach(b=>b.onclick=async()=>{
-let id=b.dataset.assign;
-
-let r=await sb.from('machine_assignments')
-.insert({
-user_id:id,
-machine_id:$('m'+id).value
-});
-
-alert(r.error?.message||'Назначено');
-});
-}
-
-if(t==='rates'){
-
-$('view').innerHTML=`
-<h2>Нормы расхода, кг/ч</h2>
-
-<label>Машина</label>
-<select id="rm">${opts()}</select>
-
-<label>Месяц</label>
-<input id="rmonth" type="month"
-value="${new Date().toISOString().slice(0,7)}">
-
-<label>Рабочий режим</label>
-<input id="rw" type="number" min="0" step=".001">
-
-<label>Холостой режим</label>
-<input id="ri" type="number" min="0" step=".001">
-
-<label>Транспортный режим</label>
-<input id="rt" type="number" min="0" step=".001">
-
-<p id="ratemsg" class="muted"></p>
-
-<button id="save">Сохранить нормы</button>
-`;
-
-async function loadRates(){
-
-let machineId=$('rm').value;
-let month=$('rmonth').value;
-
-if(!machineId||!month){
-$('rw').value='';
-$('ri').value='';
-$('rt').value='';
-$('ratemsg').textContent='Выберите машину и месяц';
-return;
-}
-
-let r=await sb.from('monthly_rates')
-.select('rate_work,rate_idle,rate_transport')
-.eq('machine_id',machineId)
-.eq('month',month+'-01')
-.maybeSingle();
-
-if(r.error){
-$('ratemsg').textContent=
-'Не удалось загрузить нормы: '+r.error.message;
-return;
-}
-
-if(r.data){
-
-$('rw').value=r.data.rate_work??'';
-$('ri').value=r.data.rate_idle??'';
-$('rt').value=r.data.rate_transport??'';
-
-$('ratemsg').textContent=
-'Загружены сохранённые нормы';
-
-}else{
-
-$('rw').value='30';
-$('ri').value='5';
-$('rt').value='50';
-
-$('ratemsg').textContent=
-'Для этого месяца нормы ещё не сохранены. Подставлены исходные значения 30 / 5 / 50 кг/ч.';
-}
-}
-
-$('rm').onchange=loadRates;
-$('rmonth').onchange=loadRates;
-
-$('save').onclick=async()=>{
-
-if(!$('rm').value||!$('rmonth').value){
-alert('Выберите машину и месяц');
-return;
-}
-
-let values=[
-$('rw').value,
-$('ri').value,
-$('rt').value
-];
-
-if(values.some(v=>
-v===''||
-!Number.isFinite(Number(v))||
-Number(v)<0
-)){
-alert('Заполните все нормы числами не меньше нуля');
-return;
-}
-
-let r=await sb.from('monthly_rates').upsert({
-machine_id:$('rm').value,
-month:$('rmonth').value+'-01',
-rate_work:Number(values[0]),
-rate_idle:Number(values[1]),
-rate_transport:Number(values[2]),
-changed_by:user.id
-},{
-onConflict:'machine_id,month'
-});
-
-if(r.error){
-alert('Ошибка сохранения: '+r.error.message);
-return;
-}
-
-$('ratemsg').textContent='Нормы успешно сохранены';
-alert('Нормы сохранены');
-};
-
-await loadRates();
-}
-
-if(t==='opening'){
-$('view').innerHTML=`<h2>Начальный остаток, кг</h2>
-<label>Машина</label><select id="om">${opts()}</select>
-<label>Месяц</label><input id="omonth" type="month" value="${new Date().toISOString().slice(0,7)}">
-<label>Остаток, кг</label><input id="okg" type="number" min="0" step=".001">
-<button id="osave">Сохранить</button>`;
-
-const loadOpening=async()=>{
-let r=await sb.from('monthly_openings').select('opening_kg')
-.eq('machine_id',$('om').value)
-.eq('month',$('omonth').value+'-01')
-.maybeSingle();
-
-if(r.error){
-alert('Ошибка загрузки: '+r.error.message);
-return;
-}
-
-$('okg').value=r.data?.opening_kg??'';
-};
-
-$('om').onchange=loadOpening;
-$('omonth').onchange=loadOpening;
-
-await loadOpening();
-
-$('osave').onclick=async()=>{
-let value=Number($('okg').value);
-
-if(!Number.isFinite(value)||value<0){
-alert('Введите корректный остаток');
-return;
-}
-
-let r=await sb.from('monthly_openings').upsert({
-machine_id:$('om').value,
-month:$('omonth').value+'-01',
-opening_kg:value,
-created_by:user.id
-},{onConflict:'machine_id,month'}).select('opening_kg').single();
-
-if(r.error){
-alert('Ошибка сохранения: '+r.error.message);
-return;
-}
-
-$('okg').value=r.data.opening_kg;
-alert('Начальный остаток сохранён: '+r.data.opening_kg+' кг');
-};
-}
-
-if(t==='shift'){
-
-let allowed=prof.role==='admin'
-?machines
-:machines.filter(m=>
-assignments.some(a=>
-a.machine_id===m.id&&a.user_id===user.id
-)
-);
-
-$('view').innerHTML=`
-<h2>Ввод смены</h2>
-
-<label>Машина</label>
-<select id="sm">
-${allowed.map(m=>
-`<option value="${m.id}">${esc(m.name)}</option>`
-).join('')}
-</select>
-
-<label>Дата</label>
-<input id="sd" type="date"
-value="${new Date().toISOString().slice(0,10)}">
-
-<label>Рабочие часы</label>
-<input id="hw" type="number" min="0" step=".01" value="0">
-
-<label>Холостые часы</label>
-<input id="hi" type="number" min="0" step=".01" value="0">
-
-<label>Транспортные часы</label>
-<input id="ht" type="number" min="0" step=".01" value="0">
-
-<label>Заправка, кг</label>
-<input id="rf" type="number" min="0" step=".001" value="0">
-
-<label>Примечание</label>
-<textarea id="nt"></textarea>
-
-<button id="ss">Сохранить смену</button>
-`;
-
-$('ss').onclick=async()=>{
-
-let r=await sb.from('fuel_entries').insert({
-machine_id:$('sm').value,
-user_id:user.id,
-shift_date:$('sd').value,
-hours_work:$('hw').value,
-hours_idle:$('hi').value,
-hours_transport:$('ht').value,
-refueling_kg:$('rf').value,
-note:$('nt').value
-});
-
-alert(r.error?.message||'Смена сохранена');
-};
-}
-
-if(t==='report'){
-
-$('view').innerHTML=`
-<h2>Выгрузка Excel</h2>
-
-<label>Месяц</label>
-<input id="em" type="month"
-value="${new Date().toISOString().slice(0,7)}">
-
-<label>Машина</label>
-<select id="emach">
-<option value="">Все</option>
-${opts()}
-</select>
-
-<button id="ex">Скачать .xlsx</button>
-`;
-
-$('ex').onclick=async()=>{
-
-let start=$('em').value+'-01';
-
-let end=new Date(
-+start.slice(0,4),
-+start.slice(5,7),
-1
-).toISOString().slice(0,10);
-
-let q=sb.from('fuel_entries')
-.select('*')
-.gte('shift_date',start)
-.lt('shift_date',end)
-.order('shift_date');
-
-if(prof.role!=='admin')
-q=q.eq('user_id',user.id);
-
-if($('emach').value)
-q=q.eq('machine_id',$('emach').value);
-
-let r=await q;
-
-if(r.error){
-alert(r.error.message);
-return;
-}
-
-let rows=r.data.map(x=>({
-
-Дата:x.shift_date,
-
-Машина:machines.find(m=>
-m.id===x.machine_id
-)?.name||'',
-
-Рабочие_часы:x.hours_work,
-Норма_рабочая:x.rate_work_snapshot,
-
-Холостые_часы:x.hours_idle,
-Норма_холостая:x.rate_idle_snapshot,
-
-Транспортные_часы:x.hours_transport,
-Норма_транспортная:x.rate_transport_snapshot,
-
-Расход_кг:
-+x.hours_work*x.rate_work_snapshot+
-+x.hours_idle*x.rate_idle_snapshot+
-+x.hours_transport*x.rate_transport_snapshot,
-
-Заправка_кг:x.refueling_kg,
-Примечание:x.note
-}));
-
-let wb=XLSX.utils.book_new();
-
-XLSX.utils.book_append_sheet(
-wb,
-XLSX.utils.json_to_sheet(rows),
-'Смены'
-);
-
-XLSX.writeFile(
-wb,
-'Отчет_топливо_'+start.slice(0,7)+'.xlsx'
-);
-};
-}
-
-if(t==='audit'){
-
-let r=await sb.from('audit_logs')
-.select('*')
-.order('created_at',{ascending:false})
-.limit(200);
-
-if(r.error)throw r.error;
-
-$('view').innerHTML=`
-<h2>Журнал действий</h2>
-
-<div class="tablewrap">
-<table>
-<tr>
-<th>Время</th>
-<th>Таблица</th>
-<th>Действие</th>
-<th>Пользователь</th>
-</tr>
-
-${r.data.map(x=>`
-<tr>
-<td>${new Date(x.created_at).toLocaleString('ru-RU')}</td>
-<td>${esc(x.table_name)}</td>
-<td>${x.action}</td>
-<td>${esc(x.actor_id)}</td>
-</tr>
-`).join('')}
-
-</table>
-</div>
-`;
-}
-
-}catch(e){
-
-$('view').innerHTML=`
-<p class="bad">Ошибка: ${esc(e.message||e)}</p>
-`;
-}
-}
-
-sb.auth.getSession().then(x=>{
-if(x.data.session)
-start(x.data.session.user);
-});
-
-if('serviceWorker'in navigator){
-navigator.serviceWorker.register('./sw.js').catch(()=>{});
-}
-</script>
-</body>
-</html>
