@@ -1,30 +1,364 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102a43"><link rel="manifest" href="manifest.webmanifest"><title>Учёт топлива ПЧМ</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f2f5f8;color:#183047;font:15px Arial,sans-serif}header{background:#102a43;color:white;padding:18px;display:flex;justify-content:space-between;align-items:center}main{max-width:1000px;margin:auto;padding:16px}.card{background:white;border:1px solid #dce4ec;border-radius:12px;padding:16px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}label{display:block;font-weight:bold;margin:10px 0 5px}input,select,textarea{width:100%;padding:10px;border:1px solid #cbd5df;border-radius:8px}button{background:#176b87;color:white;border:0;border-radius:8px;padding:11px 14px;margin:4px;cursor:pointer}.tabs{display:flex;flex-wrap:wrap;gap:4px}.tabs button.active{background:#102a43}.hidden{display:none!important}.muted{color:#60758a}.bad{color:#b42318}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:8px;border-bottom:1px solid #dce4ec;text-align:left}th{background:#f7f9fb}@media(max-width:600px){main{padding:9px}table{min-width:650px}}</style></head><body>
-<header><b>УЧЁТ ТОПЛИВА ПЧМ</b><span id="who">Облачный журнал</span><button id="logout" class="hidden">Выйти</button></header><main>
-<section id="auth" class="card"><h2>Вход</h2><label>Email</label><input id="email" type="email"><label>Пароль</label><input id="pass" type="password"><button id="login">Войти</button><p id="authmsg"></p></section>
-<section id="app" class="hidden"><div class="card muted">Тестовая версия. Не заносите служебные данные до согласования с ИБ/ИТ.</div><nav id="tabs" class="tabs"></nav><div id="view" class="card"></div></section></main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script><script>
-const sb=supabase.createClient('https://xemudxolhiwpjzbcbiij.supabase.co','sb_publishable_gZOfsUPI5vmnjl3cknWhqw_y68LGZ8_');
-let user,prof,machines=[],assignments=[],tab='home';const $=x=>document.getElementById(x);
-const admin=[['home','Обзор'],['machines','Машины'],['people','Машинисты'],['rates','Месячные нормы'],['opening','Начальный остаток'],['shift','Ввод смены'],['report','Excel-отчёт'],['audit','Журнал']];
-const driver=[['home','Обзор'],['shift','Ввод смены'],['report','Мой Excel-отчёт']];
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function say(t,b=false){$('view').insertAdjacentHTML('beforeend',`<p class="${b?'bad':''}">${esc(t)}</p>`)}
-async function start(u){user=u;let p=await sb.from('profiles').select('*').eq('id',u.id).single();if(p.error){$('authmsg').textContent=p.error.message;return}prof=p.data;$('auth').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('who').textContent=(prof.full_name||prof.email)+' · '+prof.role;await reload();$('tabs').innerHTML=(prof.role==='admin'?admin:driver).map(x=>`<button data-t="${x[0]}">${x[1]}</button>`).join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>show(b.dataset.t));show('home')}
-async function reload(){let m=await sb.from('machines').select('*').order('name');if(m.error)throw m.error;machines=m.data;let a=await sb.from('machine_assignments').select('*');if(a.error)throw a.error;assignments=a.data}
-$('login').onclick=async()=>{let r=await sb.auth.signInWithPassword({email:$('email').value,password:$('pass').value});if(r.error)$('authmsg').textContent=r.error.message;else start(r.data.user)};
-$('logout').onclick=async()=>{await sb.auth.signOut();location.reload()};
-function opts(){return machines.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}
-async function show(t){tab=t;$('tabs').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.t===t));$('view').innerHTML='Загрузка…';try{
-if(t==='home'){let q=sb.from('fuel_entries').select('*').order('shift_date',{ascending:false}).limit(100);if(prof.role!=='admin')q=q.eq('user_id',user.id);let r=await q;if(r.error)throw r.error;let cons=r.data.reduce((s,x)=>s+Number(x.hours_work)*Number(x.rate_work_snapshot)+Number(x.hours_idle)*Number(x.rate_idle_snapshot)+Number(x.hours_transport)*Number(x.rate_transport_snapshot),0);$('view').innerHTML=`<h2>Обзор</h2><p>Записей: ${r.data.length}</p><h2>Расход в выборке: ${cons.toFixed(1)} кг</h2>`}
-if(t==='machines'){$('view').innerHTML=`<h2>Машины</h2><label>Наименование</label><input id="mn"><label>Инвентарный номер</label><input id="mi"><button id="add">Добавить</button><div>${machines.map(m=>`<p>${esc(m.name)} — ${esc(m.inventory_number)}</p>`).join('')}</div>`;$('add').onclick=async()=>{let r=await sb.from('machines').insert({name:$('mn').value,inventory_number:$('mi').value});if(r.error)alert(r.error.message);else{await reload();show(t)}}}
-if(t==='people'){let r=await sb.from('profiles').select('*').order('email');if(r.error)throw r.error;$('view').innerHTML=`<h2>Машинисты</h2><p>Сначала создай пользователя в Supabase → Authentication → Users → Add user. Здесь можно назначить роль и машину.</p>${r.data.map(p=>`<div class="card"><b>${esc(p.email)}</b><label>ФИО</label><input id="n${p.id}" value="${esc(p.full_name)}"><label>Роль</label><select id="r${p.id}"><option value="driver" ${p.role==='driver'?'selected':''}>Машинист</option><option value="admin" ${p.role==='admin'?'selected':''}>Администратор</option></select><label>Машина</label><select id="m${p.id}"><option value="">Выбрать</option>${opts()}</select><button data-save="${p.id}">Сохранить профиль</button><button data-assign="${p.id}">Назначить машину</button></div>`).join('')}`;$('view').querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{let id=b.dataset.save,r=await sb.from('profiles').update({full_name:$('n'+id).value,role:$('r'+id).value}).eq('id',id);alert(r.error?.message||'Сохранено')});$('view').querySelectorAll('[data-assign]').forEach(b=>b.onclick=async()=>{let id=b.dataset.assign,r=await sb.from('machine_assignments').insert({user_id:id,machine_id:$('m'+id).value});alert(r.error?.message||'Назначено')})}
-if(t==='rates'){$('view').innerHTML=`<h2>Нормы расхода, кг/ч</h2><label>Машина</label><select id="rm">${opts()}</select><label>Месяц</label><input id="rmonth" type="month" value="${new Date().toISOString().slice(0,7)}"><label>Рабочий режим</label><input id="rw" type="number" min="0" step=".001"><label>Холостой режим</label><input id="ri" type="number" min="0" step=".001"><label>Транспортный режим</label><input id="rt" type="number" min="0" step=".001"><button id="save">Сохранить нормы</button>`;$('save').onclick=async()=>{let r=await sb.from('monthly_rates').upsert({machine_id:$('rm').value,month:$('rmonth').value+'-01',rate_work:$('rw').value,rate_idle:$('ri').value,rate_transport:$('rt').value,changed_by:user.id},{onConflict:'machine_id,month'});alert(r.error?.message||'Нормы сохранены')}}
-if(t==='opening'){$('view').innerHTML=`<h2>Начальный остаток, кг</h2><label>Машина</label><select id="om">${opts()}</select><label>Месяц</label><input id="omonth" type="month" value="${new Date().toISOString().slice(0,7)}"><label>Остаток, кг</label><input id="okg" type="number" min="0" step=".001"><button id="osave">Сохранить</button>`;$('osave').onclick=async()=>{let r=await sb.from('monthly_openings').upsert({machine_id:$('om').value,month:$('omonth').value+'-01',opening_kg:$('okg').value,created_by:user.id},{onConflict:'machine_id,month'});alert(r.error?.message||'Остаток сохранён')}}
-if(t==='shift'){let allowed=prof.role==='admin'?machines:machines.filter(m=>assignments.some(a=>a.machine_id===m.id&&a.user_id===user.id));$('view').innerHTML=`<h2>Ввод смены</h2><label>Машина</label><select id="sm">${allowed.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select><label>Дата</label><input id="sd" type="date" value="${new Date().toISOString().slice(0,10)}"><label>Рабочие часы</label><input id="hw" type="number" min="0" step=".01" value="0"><label>Холостые часы</label><input id="hi" type="number" min="0" step=".01" value="0"><label>Транспортные часы</label><input id="ht" type="number" min="0" step=".01" value="0"><label>Заправка, кг</label><input id="rf" type="number" min="0" step=".001" value="0"><label>Примечание</label><textarea id="nt"></textarea><button id="ss">Сохранить смену</button>`;$('ss').onclick=async()=>{let r=await sb.from('fuel_entries').insert({machine_id:$('sm').value,user_id:user.id,shift_date:$('sd').value,hours_work:$('hw').value,hours_idle:$('hi').value,hours_transport:$('ht').value,refueling_kg:$('rf').value,note:$('nt').value});alert(r.error?.message||'Смена сохранена')}}
-if(t==='report'){$('view').innerHTML=`<h2>Выгрузка Excel</h2><label>Месяц</label><input id="em" type="month" value="${new Date().toISOString().slice(0,7)}"><label>Машина</label><select id="emach"><option value="">Все</option>${opts()}</select><button id="ex">Скачать .xlsx</button>`;$('ex').onclick=async()=>{let start=$('em').value+'-01',end=new Date(+start.slice(0,4),+start.slice(5,7),1).toISOString().slice(0,10),q=sb.from('fuel_entries').select('*').gte('shift_date',start).lt('shift_date',end).order('shift_date');if(prof.role!=='admin')q=q.eq('user_id',user.id);if($('emach').value)q=q.eq('machine_id',$('emach').value);let r=await q;if(r.error){alert(r.error.message);return}let rows=r.data.map(x=>({Дата:x.shift_date,Машина:machines.find(m=>m.id===x.machine_id)?.name||'',Рабочие_часы:x.hours_work,Норма_рабочая:x.rate_work_snapshot,Холостые_часы:x.hours_idle,Норма_холостая:x.rate_idle_snapshot,Транспортные_часы:x.hours_transport,Норма_транспортная:x.rate_transport_snapshot,Расход_кг:+x.hours_work*x.rate_work_snapshot+ +x.hours_idle*x.rate_idle_snapshot+ +x.hours_transport*x.rate_transport_snapshot,Заправка_кг:x.refueling_kg,Примечание:x.note}));let wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),'Смены');XLSX.writeFile(wb,'Отчет_топливо_'+start.slice(0,7)+'.xlsx')}}
-if(t==='audit'){let r=await sb.from('audit_logs').select('*').order('created_at',{ascending:false}).limit(200);if(r.error)throw r.error;$('view').innerHTML=`<h2>Журнал действий</h2><div class="tablewrap"><table><tr><th>Время</th><th>Таблица</th><th>Действие</th><th>Пользователь</th></tr>${r.data.map(x=>`<tr><td>${new Date(x.created_at).toLocaleString('ru-RU')}</td><td>${esc(x.table_name)}</td><td>${x.action}</td><td>${esc(x.actor_id)}</td></tr>`).join('')}</table></div>`}
-}catch(e){$('view').innerHTML=`<p class="bad">Ошибка: ${esc(e.message||e)}</p>`}}
-sb.auth.getSession().then(x=>{if(x.data.session)start(x.data.session.user)});
-if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
-</script></body></html>
+-- УЧЁТ ТОПЛИВА ПЧМ — новая схема базы данных
+-- Выполнить целиком в Supabase SQL Editor.
+-- Нормы сохраняются помесячно; в каждой смене фиксируется снимок норм,
+-- поэтому изменение нормы не меняет уже внесённые записи.
+
+create extension if not exists pgcrypto;
+
+-- Профили пользователей Supabase Auth
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null default '',
+  full_name text not null default '',
+  role text not null default 'driver' check (role in ('admin','driver')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    coalesce(new.email, ''),
+    coalesce(new.raw_user_meta_data->>'full_name', ''),
+    'driver'
+  )
+  on conflict (id) do update
+    set email = excluded.email;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_set_updated_at on public.profiles;
+create trigger profiles_set_updated_at
+before update on public.profiles
+for each row execute procedure public.set_updated_at();
+
+-- Машины
+create table if not exists public.machines (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  inventory_number text not null default '',
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- Назначение машинистов на машины
+create table if not exists public.machine_assignments (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  assigned_from date not null default current_date,
+  assigned_to date,
+  created_at timestamptz not null default now(),
+  check (assigned_to is null or assigned_to >= assigned_from)
+);
+
+create index if not exists machine_assignments_user_idx
+  on public.machine_assignments(user_id, machine_id);
+
+-- Нормы для конкретной машины и месяца (кг/ч)
+create table if not exists public.monthly_rates (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines(id) on delete cascade,
+  month date not null,
+  rate_work numeric(12,3) not null check (rate_work >= 0),
+  rate_idle numeric(12,3) not null check (rate_idle >= 0),
+  rate_transport numeric(12,3) not null check (rate_transport >= 0),
+  changed_by uuid references public.profiles(id),
+  created_at timestamptz not null default now(),
+  unique (machine_id, month),
+  check (extract(day from month) = 1)
+);
+
+-- Остаток топлива на начало месяца
+create table if not exists public.monthly_openings (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines(id) on delete cascade,
+  month date not null,
+  opening_kg numeric(14,3) not null check (opening_kg >= 0),
+  created_by uuid references public.profiles(id),
+  created_at timestamptz not null default now(),
+  unique (machine_id, month),
+  check (extract(day from month) = 1)
+);
+
+-- Записи по сменам. Нормы копируются в запись при её создании.
+create table if not exists public.fuel_entries (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines(id),
+  user_id uuid not null references public.profiles(id),
+  shift_date date not null,
+  hours_work numeric(8,2) not null default 0 check (hours_work >= 0),
+  hours_idle numeric(8,2) not null default 0 check (hours_idle >= 0),
+  hours_transport numeric(8,2) not null default 0 check (hours_transport >= 0),
+  refueling_kg numeric(14,3) not null default 0 check (refueling_kg >= 0),
+  rate_work_snapshot numeric(12,3) not null,
+  rate_idle_snapshot numeric(12,3) not null,
+  rate_transport_snapshot numeric(12,3) not null,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists fuel_entries_machine_date_idx
+  on public.fuel_entries(machine_id, shift_date);
+create index if not exists fuel_entries_user_date_idx
+  on public.fuel_entries(user_id, shift_date);
+
+-- Автоматически подставляем нормы выбранного месяца при добавлении смены.
+-- При редактировании уже существующей смены сохранённые нормы не меняются.
+create or replace function public.snapshot_monthly_rates()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_month date;
+  v_rates public.monthly_rates%rowtype;
+begin
+  if tg_op = 'INSERT' then
+    v_month := date_trunc('month', new.shift_date)::date;
+    select * into v_rates
+    from public.monthly_rates
+    where machine_id = new.machine_id and month = v_month;
+
+    if not found then
+      raise exception 'Для этой машины не заданы нормы на месяц %', v_month;
+    end if;
+
+    new.rate_work_snapshot := v_rates.rate_work;
+    new.rate_idle_snapshot := v_rates.rate_idle;
+    new.rate_transport_snapshot := v_rates.rate_transport;
+  end if;
+
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists fuel_entries_snapshot_rates on public.fuel_entries;
+create trigger fuel_entries_snapshot_rates
+before insert or update on public.fuel_entries
+for each row execute procedure public.snapshot_monthly_rates();
+
+-- Журнал действий
+create table if not exists public.audit_logs (
+  id bigserial primary key,
+  table_name text not null,
+  record_id text not null,
+  action text not null,
+  actor_id uuid references public.profiles(id),
+  old_data jsonb,
+  new_data jsonb,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.write_audit_log()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old jsonb;
+  v_new jsonb;
+  v_id text;
+begin
+  if tg_op in ('UPDATE','DELETE') then v_old := to_jsonb(old); end if;
+  if tg_op in ('INSERT','UPDATE') then v_new := to_jsonb(new); end if;
+  v_id := coalesce(v_new->>'id', v_old->>'id', '');
+  insert into public.audit_logs(table_name, record_id, action, actor_id, old_data, new_data)
+  values (tg_table_name, v_id, tg_op, auth.uid(), v_old, v_new);
+  if tg_op = 'DELETE' then return old; else return new; end if;
+end;
+$$;
+
+drop trigger if exists fuel_entries_audit on public.fuel_entries;
+create trigger fuel_entries_audit
+after insert or update or delete on public.fuel_entries
+for each row execute procedure public.write_audit_log();
+
+drop trigger if exists monthly_rates_audit on public.monthly_rates;
+create trigger monthly_rates_audit
+after insert or update or delete on public.monthly_rates
+for each row execute procedure public.write_audit_log();
+
+drop trigger if exists monthly_openings_audit on public.monthly_openings;
+create trigger monthly_openings_audit
+after insert or update or delete on public.monthly_openings
+for each row execute procedure public.write_audit_log();
+
+-- Вспомогательные проверки доступа
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+create or replace function public.has_machine_access(p_machine_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public.is_admin() or exists (
+    select 1 from public.machine_assignments a
+    where a.machine_id = p_machine_id
+      and a.user_id = auth.uid()
+      and a.assigned_from <= current_date
+      and (a.assigned_to is null or a.assigned_to >= current_date)
+  );
+$$;
+
+-- Row Level Security
+alter table public.profiles enable row level security;
+alter table public.machines enable row level security;
+alter table public.machine_assignments enable row level security;
+alter table public.monthly_rates enable row level security;
+alter table public.monthly_openings enable row level security;
+alter table public.fuel_entries enable row level security;
+alter table public.audit_logs enable row level security;
+
+-- Profiles
+drop policy if exists profiles_select_self_or_admin on public.profiles;
+create policy profiles_select_self_or_admin on public.profiles
+for select to authenticated
+using (id = auth.uid() or public.is_admin());
+
+drop policy if exists profiles_update_admin on public.profiles;
+create policy profiles_update_admin on public.profiles
+for update to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+-- Machines
+drop policy if exists machines_select_accessible on public.machines;
+create policy machines_select_accessible on public.machines
+for select to authenticated
+using (public.is_admin() or exists (
+  select 1 from public.machine_assignments a
+  where a.machine_id = id and a.user_id = auth.uid()
+    and a.assigned_from <= current_date
+    and (a.assigned_to is null or a.assigned_to >= current_date)
+));
+
+drop policy if exists machines_admin_all on public.machines;
+create policy machines_admin_all on public.machines
+for all to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+-- Assignments
+drop policy if exists assignments_select_self_or_admin on public.machine_assignments;
+create policy assignments_select_self_or_admin on public.machine_assignments
+for select to authenticated
+using (user_id = auth.uid() or public.is_admin());
+
+drop policy if exists assignments_admin_all on public.machine_assignments;
+create policy assignments_admin_all on public.machine_assignments
+for all to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+-- Monthly rates
+drop policy if exists rates_select_accessible on public.monthly_rates;
+create policy rates_select_accessible on public.monthly_rates
+for select to authenticated
+using (public.has_machine_access(machine_id));
+
+drop policy if exists rates_admin_all on public.monthly_rates;
+create policy rates_admin_all on public.monthly_rates
+for all to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+-- Monthly openings
+drop policy if exists openings_select_accessible on public.monthly_openings;
+create policy openings_select_accessible on public.monthly_openings
+for select to authenticated
+using (public.has_machine_access(machine_id));
+
+drop policy if exists openings_admin_all on public.monthly_openings;
+create policy openings_admin_all on public.monthly_openings
+for all to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+-- Fuel entries: машинист видит записи назначенных ему машин;
+-- создавать может только от своего имени; редактировать/удалять может админ
+-- или автор своей записи, если машина ему назначена сейчас.
+drop policy if exists fuel_select_accessible on public.fuel_entries;
+create policy fuel_select_accessible on public.fuel_entries
+for select to authenticated
+using (public.has_machine_access(machine_id));
+
+drop policy if exists fuel_insert_self on public.fuel_entries;
+create policy fuel_insert_self on public.fuel_entries
+for insert to authenticated
+with check (
+  user_id = auth.uid()
+  and public.has_machine_access(machine_id)
+);
+
+drop policy if exists fuel_update_admin_or_owner on public.fuel_entries;
+create policy fuel_update_admin_or_owner on public.fuel_entries
+for update to authenticated
+using (public.is_admin() or (user_id = auth.uid() and public.has_machine_access(machine_id)))
+with check (public.is_admin() or (user_id = auth.uid() and public.has_machine_access(machine_id)));
+
+drop policy if exists fuel_delete_admin_or_owner on public.fuel_entries;
+create policy fuel_delete_admin_or_owner on public.fuel_entries
+for delete to authenticated
+using (public.is_admin() or (user_id = auth.uid() and public.has_machine_access(machine_id)));
+
+-- Audit logs доступны только администратору
+drop policy if exists audit_admin_select on public.audit_logs;
+create policy audit_admin_select on public.audit_logs
+for select to authenticated
+using (public.is_admin());
+
+-- Grants для авторизованных пользователей
+grant usage on schema public to authenticated;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.machines to authenticated;
+grant select, insert, update, delete on public.machine_assignments to authenticated;
+grant select, insert, update, delete on public.monthly_rates to authenticated;
+grant select, insert, update, delete on public.monthly_openings to authenticated;
+grant select, insert, update, delete on public.fuel_entries to authenticated;
+grant select on public.audit_logs to authenticated;
+grant usage, select on sequence public.audit_logs_id_seq to authenticated;
+
+-- Представление для проверки состава таблиц в панели Supabase
+select 'Схема УЧЁТ ТОПЛИВА ПЧМ создана' as result;
