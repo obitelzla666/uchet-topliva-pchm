@@ -431,6 +431,36 @@ await loadRates();
 }
 
 if(t==='opening'){
+$('view').innerHTML=`<h2>Начальный остаток, кг</h2>
+<label>Машина</label><select id="om">${opts()}</select>
+<label>Месяц</label><input id="omonth" type="month" value="${new Date().toISOString().slice(0,7)}">
+<label>Остаток, кг</label><input id="okg" type="number" min="0" step=".001">
+<button id="osave">Сохранить</button>`;
+const loadOpening=async()=>{
+let r=await sb.from('monthly_openings').select('opening_kg')
+.eq('machine_id',$('om').value)
+.eq('month',$('omonth').value+'-01')
+.maybeSingle();
+if(r.error){alert('Ошибка загрузки: '+r.error.message);return}
+$('okg').value=r.data?.opening_kg??'';
+};
+$('om').onchange=loadOpening;
+$('omonth').onchange=loadOpening;
+await loadOpening();
+$('osave').onclick=async()=>{
+let value=Number($('okg').value);
+if(!Number.isFinite(value)||value<0){alert('Введите корректный остаток');return}
+let r=await sb.from('monthly_openings').upsert({
+machine_id:$('om').value,
+month:$('omonth').value+'-01',
+opening_kg:value,
+created_by:user.id
+},{onConflict:'machine_id,month'}).select('opening_kg').single();
+if(r.error){alert('Ошибка сохранения: '+r.error.message);return}
+$('okg').value=r.data.opening_kg;
+alert('Начальный остаток сохранён: '+r.data.opening_kg+' кг');
+};
+}
 
 $('view').innerHTML=`
 <h2>Начальный остаток, кг</h2>
